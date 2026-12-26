@@ -7,6 +7,7 @@ import androidx.room.RawQuery
 import androidx.room.RoomRawQuery
 import androidx.room.Transaction
 import androidx.room.Update
+import pt.pulse.core.domain.utils.LocalPlaylistPage
 import pt.pulse.core.domain.data.entities.AlbumEntity
 import pt.pulse.core.domain.data.entities.ArtistEntity
 import pt.pulse.core.domain.data.entities.AutoEqCurveEntity
@@ -784,35 +785,32 @@ interface DatabaseDao {
 
     @Query(
         "SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId ORDER BY position " +
-            "ASC LIMIT 50 OFFSET :offset",
+            "ASC, id ASC LIMIT ${LocalPlaylistPage.SIZE} OFFSET :offset",
     )
     suspend fun getPlaylistPairSongByOffset(
         playlistId: Long,
         offset: Int,
     ): List<PairSongLocalPlaylist>
 
+    // Bulk imports can share a millisecond. Use the primary key to break ties and
+    // keep the custom drag-and-drop position independent from chronological order.
     @Query(
-        "SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId AND inPlaylist > :cutPoint ORDER BY position " +
-            "ASC LIMIT 50",
+        "SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId " +
+            "ORDER BY inPlaylist ASC, id ASC LIMIT ${LocalPlaylistPage.SIZE} OFFSET :offset",
     )
     suspend fun getPlaylistPairSongByOlderFirst(
         playlistId: Long,
-        cutPoint: LocalDateTime,
+        offset: Int,
     ): List<PairSongLocalPlaylist>
 
     @Query(
-        "SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId AND inPlaylist < :cutPoint ORDER BY position " +
-            "DESC LIMIT 50",
+        "SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId " +
+            "ORDER BY inPlaylist DESC, id DESC LIMIT ${LocalPlaylistPage.SIZE} OFFSET :offset",
     )
     suspend fun getPlaylistPairSongByNewerFirst(
         playlistId: Long,
-        cutPoint: LocalDateTime,
+        offset: Int,
     ): List<PairSongLocalPlaylist>
-
-    @Query(
-        "SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId ORDER BY position DESC LIMIT 1",
-    )
-    suspend fun getNewestPlaylistPairSong(playlistId: Long): PairSongLocalPlaylist?
 
     @Query(
         "UPDATE pair_song_local_playlist SET position = :newPosition WHERE playlistId = :playlistId AND songId = :videoId",
@@ -858,7 +856,7 @@ interface DatabaseDao {
 
     @Query(
         "SELECT p.* FROM pair_song_local_playlist p JOIN song s ON p.songId = s.videoId WHERE" +
-            " p.playlistId = :playlistId ORDER BY s.title ASC LIMIT 50 OFFSET :offset",
+            " p.playlistId = :playlistId ORDER BY s.title ASC, p.id ASC LIMIT ${LocalPlaylistPage.SIZE} OFFSET :offset",
     )
     suspend fun getPlaylistPairSongByTitle(
         playlistId: Long,

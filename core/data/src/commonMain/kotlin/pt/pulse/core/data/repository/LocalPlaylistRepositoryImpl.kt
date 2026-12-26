@@ -12,7 +12,6 @@ import pt.pulse.core.data.extension.getFullDataFromDB
 import pt.pulse.core.data.mapping.toListTrack
 import pt.pulse.core.data.mapping.toTrack
 import pt.pulse.core.data.paging.LocalPlaylistPagingSource
-import pt.pulse.core.data.paging.LocalPlaylistTimeBasedPagingSource
 import pt.pulse.core.data.parser.parseSetVideoId
 import pt.pulse.core.domain.data.entities.DownloadState
 import pt.pulse.core.domain.data.entities.LocalPlaylistEntity
@@ -26,6 +25,7 @@ import pt.pulse.core.domain.data.model.browse.playlist.PlaylistState
 import pt.pulse.core.domain.extension.now
 import pt.pulse.core.domain.repository.LocalPlaylistRepository
 import pt.pulse.core.domain.utils.FilterState
+import pt.pulse.core.domain.utils.LocalPlaylistPage
 import pt.pulse.core.domain.utils.LocalResource
 import pt.pulse.core.domain.utils.toListVideoId
 import pt.pulse.core.domain.utils.toSongEntity
@@ -49,7 +49,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.LocalDateTime
 
 private const val TAG = "LocalPlaylistRepositoryImpl"
 
@@ -131,60 +130,26 @@ internal class LocalPlaylistRepositoryImpl(
         id: Long,
         filter: FilterState,
     ): Flow<PagingData<Pair<SongEntity, PairSongLocalPlaylist>>> {
-        if (filter == FilterState.CustomOrder || filter == FilterState.Title) {
-            return Pager(
-                config = PagingConfig(pageSize = 100, prefetchDistance = 5),
-                pagingSourceFactory = {
-                    LocalPlaylistPagingSource(
-                        playlistId = id,
-                        filter = filter,
-                        localDataSource = localDataSource,
-                    )
-                },
-            ).flow
-        } else {
-            return Pager(
-                config = PagingConfig(pageSize = 100, prefetchDistance = 5),
-                pagingSourceFactory = {
-                    LocalPlaylistTimeBasedPagingSource(
-                        playlistId = id,
-                        filter = filter,
-                        localDataSource = localDataSource,
-                    )
-                },
-            ).flow
-        }
+        return Pager(
+            config = PagingConfig(pageSize = LocalPlaylistPage.SIZE, prefetchDistance = 5, enablePlaceholders = false),
+            pagingSourceFactory = { LocalPlaylistPagingSource(id, filter, localDataSource) },
+        ).flow
     }
 
-    override suspend fun getFullPlaylistTracks(id: Long): List<SongEntity> {
-        val playlist = localDataSource.getLocalPlaylist(id) ?: return emptyList()
-        Logger.d(TAG, "getFullPlaylistTracks: $playlist")
+    override suspend fun getFullPlaylistTracks(
+        id: Long,
+        filter: FilterState,
+    ): List<SongEntity> = withContext(Dispatchers.IO) {
         val tracks = mutableListOf<SongEntity>()
-        var currentPage = 0
-        while (true) {
-            val pairs =
-                localDataSource.getPlaylistPairSongByOffset(
-                    playlistId = id,
-                    filterState = FilterState.CustomOrder,
-                    offset = currentPage,
-                )
-            if (pairs.isNullOrEmpty()) {
-                break
-            }
-            val songs =
-                localDataSource
-                    .getSongByListVideoIdFull(
-                        pairs.map { it.songId },
-                    )
-            val idValue = songs.associateBy { it.videoId }
-            val sorted =
-                pairs.mapNotNull {
-                    idValue[it.songId]
-                }
-            tracks.addAll(sorted)
-            currentPage++
-        }
-        return tracks
+        var offset = 0
+        do {
+            val pairs = localDataSource.getPlaylistPairSongByOffset(id, offset, filter)
+            if (pairs.isEmpty()) break
+            val byId = localDataSource.getSongByListVideoIdFull(pairs.map { it.songId }).associateBy { it.videoId }
+            pairs.mapNotNullTo(tracks) { byId[it.songId] }
+            offset += pairs.size
+        } while (pairs.size == LocalPlaylistPage.SIZE)
+        tracks
     }
 
     override suspend fun getListTrackVideoId(id: Long): List<String> {
@@ -875,21 +840,6 @@ internal class LocalPlaylistRepositoryImpl(
     ): Flow<List<PairSongLocalPlaylist>?> =
         flow {
             emit(localDataSource.getPlaylistPairSongByOffset(playlistId, offset, filterState))
-        }.flowOn(Dispatchers.IO)
-
-    override fun getPlaylistPairSongByTime(
-        playlistId: Long,
-        filterState: FilterState,
-        localDateTime: LocalDateTime,
-    ): Flow<List<PairSongLocalPlaylist>?> =
-        flow {
-            emit(
-                localDataSource.getPlaylistPairSongByTime(
-                    playlistId,
-                    filterState,
-                    localDateTime,
-                ),
-            )
         }.flowOn(Dispatchers.IO)
 
     override fun getPlaylistPairOfSong(

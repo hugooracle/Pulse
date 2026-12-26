@@ -10,7 +10,6 @@ import pt.pulse.core.domain.data.model.browse.playlist.PlaylistState
 import pt.pulse.core.domain.utils.FilterState
 import pt.pulse.core.domain.utils.LocalResource
 import kotlinx.coroutines.flow.Flow
-import kotlinx.datetime.LocalDateTime
 
 interface LocalPlaylistRepository {
     fun getLocalPlaylist(id: Long): Flow<LocalResource<LocalPlaylistEntity?>>
@@ -43,12 +42,6 @@ interface LocalPlaylistRepository {
         playlistId: Long,
         offset: Int,
         filterState: FilterState,
-    ): Flow<List<PairSongLocalPlaylist>?>
-
-    fun getPlaylistPairSongByTime(
-        playlistId: Long,
-        filterState: FilterState,
-        localDateTime: LocalDateTime,
     ): Flow<List<PairSongLocalPlaylist>?>
 
     fun getPlaylistPairOfSong(
@@ -99,7 +92,10 @@ interface LocalPlaylistRepository {
         filter: FilterState,
     ): Flow<PagingData<Pair<SongEntity, PairSongLocalPlaylist>>>
 
-    suspend fun getFullPlaylistTracks(id: Long): List<SongEntity>
+    suspend fun getFullPlaylistTracks(
+        id: Long,
+        filter: FilterState = FilterState.CustomOrder,
+    ): List<SongEntity>
 
     suspend fun getListTrackVideoId(id: Long): List<String>
 

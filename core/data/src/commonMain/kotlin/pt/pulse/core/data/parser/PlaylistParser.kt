@@ -15,6 +15,7 @@ import pt.pulse.core.kotlinytmusicscraper.models.SectionListRenderer
 import pt.pulse.core.kotlinytmusicscraper.models.response.BrowseResponse
 import pt.pulse.core.kotlinytmusicscraper.models.response.SearchResponse
 import pt.pulse.core.kotlinytmusicscraper.pages.PodcastItem
+import pt.pulse.core.kotlinytmusicscraper.parser.toDurationSeconds
 import pt.pulse.core.logger.Logger
 import kotlinx.datetime.LocalDateTime
 
@@ -294,7 +295,7 @@ internal fun parsePlaylistData(
                         renderer?.let { parseSongArtistsAt(it, columns?.artistIndex) }
                             ?: listOf(),
                     duration = durationText.orEmpty(),
-                    durationSeconds = parseDurationSeconds(durationText),
+                    durationSeconds = durationText.toDurationSeconds(),
                     isAvailable = false,
                     // YouTube only emits this badge on explicit rows, so its absence is the normal
                     // case rather than missing data. Same shape the search and album parsers

@@ -2,130 +2,35 @@ package pt.pulse.core.data.paging
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
-import pt.pulse.core.data.db.Converters
+import kotlinx.coroutines.CancellationException
 import pt.pulse.core.data.db.datasource.LocalDataSource
 import pt.pulse.core.domain.data.entities.PairSongLocalPlaylist
 import pt.pulse.core.domain.data.entities.SongEntity
 import pt.pulse.core.domain.utils.FilterState
-import pt.pulse.core.logger.Logger
+import pt.pulse.core.domain.utils.LocalPlaylistPage
 
 internal class LocalPlaylistPagingSource(
     private val playlistId: Long,
     private val filter: FilterState,
     private val localDataSource: LocalDataSource,
 ) : PagingSource<Int, Pair<SongEntity, PairSongLocalPlaylist>>() {
-    override fun getRefreshKey(state: PagingState<Int, Pair<SongEntity, PairSongLocalPlaylist>>): Int? = state.anchorPosition
+    // Playback starts from the loaded prefix. An item index used as a page key
+    // here would discard earlier songs after a refresh.
+    override fun getRefreshKey(state: PagingState<Int, Pair<SongEntity, PairSongLocalPlaylist>>): Int? = null
 
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Pair<SongEntity, PairSongLocalPlaylist>> {
-        return try {
-            val currentPage = params.key ?: 0
-            val pairs =
-                localDataSource.getPlaylistPairSongByOffset(
-                    playlistId = playlistId,
-                    filterState = filter,
-                    offset = currentPage,
-                )
-            Logger.d("LocalPlaylistPagingSource", "load: $pairs")
-            val songs =
-                localDataSource
-                    .getSongByListVideoIdFull(
-                        pairs?.map { it.songId } ?: emptyList(),
-                    )
-            val idValue = songs.associateBy { it.videoId }
-            val sorted =
-                (pairs ?: mutableListOf<PairSongLocalPlaylist>()).mapNotNull {
-                    idValue[it.songId]?.let { songEntity ->
-                        Pair(songEntity, it)
-                    }
-                }
-            Logger.d("LocalPlaylistPagingSource", "load: $songs")
-            return LoadResult.Page(
-                data = sorted,
-                prevKey = if (currentPage == 0) null else currentPage - 1,
-                nextKey = if (songs.isEmpty()) null else currentPage + 1,
-            )
-        } catch (e: Exception) {
-            Logger.e("LocalPlaylistPagingSource", "load: ${e.printStackTrace()}")
-            LoadResult.Error(e)
-        }
-    }
-}
-
-internal class LocalPlaylistTimeBasedPagingSource(
-    private val playlistId: Long,
-    private val filter: FilterState,
-    private val localDataSource: LocalDataSource,
-) : PagingSource<Long, Pair<SongEntity, PairSongLocalPlaylist>>() {
-    val converter = Converters()
-
-    override fun getRefreshKey(state: PagingState<Long, Pair<SongEntity, PairSongLocalPlaylist>>): Long? =
-        state.anchorPosition?.let { anchor ->
-            state.closestItemToPosition(anchor)?.let { (_, pair) ->
-                converter.dateToTimestamp(pair.inPlaylist)
-            }
-        }
-
-    override suspend fun load(params: LoadParams<Long>): LoadResult<Long, Pair<SongEntity, PairSongLocalPlaylist>> {
-        return try {
-            val currentPage = params.key ?: 0L
-            val timestamp =
-                if (currentPage == 0L && filter == FilterState.NewerFirst) {
-                    val newestPair =
-                        localDataSource.getNewestPlaylistPairSong(playlistId = playlistId)
-                    newestPair?.inPlaylist
-                } else {
-                    converter.fromTimestamp(currentPage)
-                }
-            val pairs =
-                localDataSource
-                    .getPlaylistPairSongByTime(
-                        playlistId = playlistId,
-                        filterState = filter,
-                        localDateTime = timestamp ?: throw Exception("Invalid timestamp"),
-                    ).let {
-                        if (currentPage == 0L && filter == FilterState.NewerFirst) {
-                            val newestPair =
-                                listOfNotNull(
-                                    localDataSource.getNewestPlaylistPairSong(playlistId = playlistId),
-                                )
-                            newestPair + (it ?: emptyList())
-                        } else {
-                            it
-                        }
-                    }
-            Logger.d("LocalPlaylistPagingSource", "load: $pairs")
-            val songs =
-                localDataSource
-                    .getSongByListVideoIdFull(
-                        pairs?.map { it.songId } ?: emptyList(),
-                    )
-            val idValue = songs.associateBy { it.videoId }
-            val sorted =
-                (pairs ?: mutableListOf<PairSongLocalPlaylist>()).mapNotNull {
-                    idValue[it.songId]?.let { songEntity ->
-                        Pair(songEntity, it)
-                    }
-                }
-            Logger.d("LocalPlaylistPagingSource", "load: $songs")
-            val nextKey =
-                pairs?.lastOrNull()?.inPlaylist.let {
-                    converter.dateToTimestamp(it)
-                }
-            return LoadResult.Page(
-                data = sorted,
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Pair<SongEntity, PairSongLocalPlaylist>> =
+        try {
+            val offset = params.key ?: 0
+            val pairs = localDataSource.getPlaylistPairSongByOffset(playlistId, offset, filter)
+            val songs = localDataSource.getSongByListVideoIdFull(pairs.map { it.songId }).associateBy { it.videoId }
+            LoadResult.Page(
+                data = pairs.mapNotNull { pair -> songs[pair.songId]?.let { it to pair } },
                 prevKey = null,
-                nextKey =
-                    if (songs.isEmpty()) {
-                        null
-                    } else if (nextKey == currentPage) {
-                        null
-                    } else {
-                        nextKey
-                    },
+                nextKey = if (pairs.size == LocalPlaylistPage.SIZE) offset + pairs.size else null,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Logger.e("LocalPlaylistPagingSource", "load: ${e.printStackTrace()}")
             LoadResult.Error(e)
         }
-    }
 }

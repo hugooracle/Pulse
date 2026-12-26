@@ -115,27 +115,6 @@ internal fun classifySongRun(run: Run): SongRunType {
 }
 
 /**
- * Converts a displayed duration to seconds: `4:05` → 245, `1:23:45` → 5025.
- *
- * Walks the parts right to left multiplying by 1, 60, 3600, which is what makes hour-long tracks
- * work — the previous `parts[0] * 60 + parts[1]` read a `1:23:45` as 83 seconds, and threw outright
- * on any string without a separator because it indexed a one-element list.
- *
- * Returns 0 for anything unparseable; a missing duration is normal on unavailable rows.
- */
-internal fun parseDurationSeconds(text: String?): Int {
-    val parts = text?.trim()?.takeIf { it.isNotEmpty() }?.split(':', '.') ?: return 0
-    var seconds = 0
-    var multiplier = 1
-    for (part in parts.asReversed()) {
-        val value = part.trim().toIntOrNull() ?: return 0
-        seconds += value * multiplier
-        multiplier *= 60
-    }
-    return seconds
-}
-
-/**
  * Which flex column holds what, for one song row. A null index means the row does not carry that
  * field — a track with no album link is normal, so callers must treat null as "absent", not "bug".
  */

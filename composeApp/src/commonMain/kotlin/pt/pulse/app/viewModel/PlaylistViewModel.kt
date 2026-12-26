@@ -187,7 +187,7 @@ class PlaylistViewModel(
             if (id.isRadioPlaylistId()) {
                 playlistRepository
                     .getRadio(
-                        id,
+                        id.removePrefix("VL"),
                         radioString = getString(Res.string.radio),
                         defaultDescription = getString(Res.string.auto_created_by_youtube_music),
                         viewString = getString(Res.string.view_count),
