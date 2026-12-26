@@ -181,24 +181,27 @@ fun decodeHtmlEntities(text: String): String {
     // Replace hex numeric entities: &#xHH; or &#xHH (with or without semicolon)
     result =
         Regex("""&#x([0-9a-fA-F]+);?""").replace(result) { match ->
-            val codePoint = match.groupValues[1].toIntOrNull(16)
-            if (codePoint != null) {
-                Char(codePoint).toString()
-            } else {
-                match.value
-            }
+            decodeCodePoint(match.groupValues[1].toIntOrNull(16)) ?: match.value
         }
 
     // Replace decimal numeric entities: &#DD; or &#DD (with or without semicolon)
     result =
         Regex("""&#(\d+);?""").replace(result) { match ->
-            val codePoint = match.groupValues[1].toIntOrNull()
-            if (codePoint != null) {
-                Char(codePoint).toString()
-            } else {
-                match.value
-            }
+            decodeCodePoint(match.groupValues[1].toIntOrNull()) ?: match.value
         }
 
     return result
 }
+
+// Kotlin Char holds one UTF-16 code unit. Preserve invalid entities verbatim.
+private fun decodeCodePoint(value: Int?): String? =
+    when {
+        value == null || value !in 0..0x10FFFF || value in 0xD800..0xDFFF -> null
+        value < 0x10000 -> value.toChar().toString()
+        else -> {
+            val supplementary = value - 0x10000
+            val high = (0xD800 + (supplementary shr 10)).toChar()
+            val low = (0xDC00 + (supplementary and 0x3FF)).toChar()
+            "$high$low"
+        }
+    }

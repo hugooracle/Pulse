@@ -510,39 +510,12 @@ internal class LocalDataSource(
         playlistId: Long,
         offset: Int,
         filterState: FilterState,
-    ) = if (filterState == FilterState.CustomOrder) {
-        databaseDao.getPlaylistPairSongByOffset(
-            playlistId,
-            offset * 50,
-        )
-    } else if (filterState == FilterState.Title) {
-        databaseDao.getPlaylistPairSongByTitle(
-            playlistId,
-            offset * 50,
-        )
-    } else {
-        null
+    ) = when (filterState) {
+        FilterState.CustomOrder -> databaseDao.getPlaylistPairSongByOffset(playlistId, offset)
+        FilterState.Title -> databaseDao.getPlaylistPairSongByTitle(playlistId, offset)
+        FilterState.OlderFirst -> databaseDao.getPlaylistPairSongByOlderFirst(playlistId, offset)
+        FilterState.NewerFirst -> databaseDao.getPlaylistPairSongByNewerFirst(playlistId, offset)
     }
-
-    suspend fun getPlaylistPairSongByTime(
-        playlistId: Long,
-        filterState: FilterState,
-        localDateTime: LocalDateTime,
-    ) = if (filterState == FilterState.OlderFirst) {
-        databaseDao.getPlaylistPairSongByOlderFirst(
-            playlistId,
-            localDateTime,
-        )
-    } else if (filterState == FilterState.NewerFirst) {
-        databaseDao.getPlaylistPairSongByNewerFirst(
-            playlistId,
-            localDateTime,
-        )
-    } else {
-        null
-    }
-
-    suspend fun getNewestPlaylistPairSong(playlistId: Long) = databaseDao.getNewestPlaylistPairSong(playlistId)
 
     suspend fun editPositionOfSongInPlaylist(
         playlistId: Long,

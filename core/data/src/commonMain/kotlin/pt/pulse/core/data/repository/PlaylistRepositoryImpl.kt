@@ -190,7 +190,10 @@ internal class PlaylistRepositoryImpl(
                                                 544,
                                             ),
                                         ),
-                                    title = "${originalTrack?.title ?: artist?.name} $radioString",
+                                    title =
+                                        (originalTrack?.title ?: artist?.name)?.let { "$it $radioString" }
+                                            ?: next.title?.takeIf { it.isNotBlank() }
+                                            ?: radioString,
                                     trackCount = listTrackResult.size,
                                     tracks = listTrackResult,
                                     year = now().year.toString(),

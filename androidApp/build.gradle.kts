@@ -180,19 +180,19 @@ sentry {
     ignoredBuildTypes.set(setOf("debug"))
     autoInstallation.enabled = false
     if (isFullBuild) {
+        // Local production builds must not depend on Sentry credentials. Keep the
+        // mapping identifier for later symbolication, but upload only when configured.
         val token =
-            try {
-                println("Full build detected, enabling Sentry Auth Token")
-                val properties = Properties()
-                properties.load(rootProject.file("local.properties").inputStream())
-                properties.getProperty("SENTRY_AUTH_TOKEN")
-            } catch (e: Exception) {
-                println("Failed to load SENTRY_AUTH_TOKEN from local.properties: ${e.message}")
-                null
-            }
-        authToken.set(token ?: "")
+            providers.environmentVariable("SENTRY_AUTH_TOKEN").orNull?.takeIf { it.isNotBlank() }
+                ?: rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { stream ->
+                    Properties().apply { load(stream) }
+                        .getProperty("SENTRY_AUTH_TOKEN")?.takeIf { it.isNotBlank() }
+                }
+        if (token != null) {
+            authToken.set(token)
+        }
         includeProguardMapping.set(true)
-        autoUploadProguardMapping.set(true)
+        autoUploadProguardMapping.set(token != null)
     } else {
         includeProguardMapping.set(false)
         autoUploadProguardMapping.set(false)

@@ -5,8 +5,6 @@ import android.app.ActivityManager
 import android.app.ActivityManager.RunningAppProcessInfo
 import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
-import pt.pulse.core.common.ASC
-import pt.pulse.core.common.CUSTOM_ORDER
 import pt.pulse.core.common.Config.ALBUM_CLICK
 import pt.pulse.core.common.Config.PLAYLIST_CLICK
 import pt.pulse.core.common.Config.RADIO_CLICK
@@ -14,12 +12,9 @@ import pt.pulse.core.common.Config.RECOVER_TRACK_QUEUE
 import pt.pulse.core.common.Config.SHARE
 import pt.pulse.core.common.Config.SONG_CLICK
 import pt.pulse.core.common.Config.VIDEO_CLICK
-import pt.pulse.core.common.DESC
 import pt.pulse.core.common.LOCAL_PLAYLIST_ID
 import pt.pulse.core.common.LOCAL_PLAYLIST_ID_SAVED_QUEUE
 import pt.pulse.core.common.MERGING_DATA_TYPE
-import pt.pulse.core.common.TITLE
-import pt.pulse.core.data.db.Converters
 import pt.pulse.core.data.lastfm.LastfmScrobbler
 import pt.pulse.core.domain.data.entities.NewFormatEntity
 import pt.pulse.core.domain.data.entities.SongEntity
@@ -62,11 +57,9 @@ import pt.pulse.core.domain.repository.AnalyticsRepository
 import pt.pulse.core.domain.repository.LocalPlaylistRepository
 import pt.pulse.core.domain.repository.SongRepository
 import pt.pulse.core.domain.repository.StreamRepository
-import pt.pulse.core.domain.utils.FilterState
 import pt.pulse.core.domain.utils.MusicVideoType
 import pt.pulse.core.domain.utils.Resource
 import pt.pulse.core.domain.utils.connectArtists
-import pt.pulse.core.domain.utils.toArrayListTrack
 import pt.pulse.core.domain.utils.toListName
 import pt.pulse.core.domain.utils.toSongEntity
 import pt.pulse.core.domain.utils.toTrack
@@ -91,14 +84,12 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import org.koin.mp.KoinPlatform.getKoin
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
@@ -274,24 +265,6 @@ internal class MediaServiceHandlerImpl(
     @Volatile
     private var rpcSenderJob: Job? = null
 
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-            explicitNulls = false
-        }
-
-    private fun fromListIntToString(list: List<Int>?): String? = list?.let { json.encodeToString(list) }
-
-    private fun fromStringToListInt(value: String?): List<Int>? =
-        try {
-            value?.let { json.decodeFromString<List<Int>>(it) }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
-
-    //
     init {
         player.addListener(this)
         progressJob = Job()
@@ -1276,7 +1249,7 @@ internal class MediaServiceHandlerImpl(
                     songRepository.updateDurationSeconds(it, firstPlayedTrack.videoId)
                 }
                 addMediaItem(firstPlayedTrack.toGenericMediaItem(), playWhenReady = true)
-                val longId = playlistId.replace(LOCAL_PLAYLIST_ID, "").toLong()
+                val longId = playlistId.removePrefix(LOCAL_PLAYLIST_ID).toLongOrNull() ?: return@launch
                 val localPlaylist = localPlaylistRepository.getLocalPlaylist(longId).lastOrNull()?.data
                 if (localPlaylist != null) {
                     Logger.w(TAG, "shufflePlaylist: Local playlist track size ${localPlaylist.tracks?.size}")
@@ -1289,10 +1262,9 @@ internal class MediaServiceHandlerImpl(
                     listPosition.shuffle()
                     _queueData.update {
                         it.copy(
-                            // After shuffle prefix is offset and list position
                             data =
                                 it.data.copy(
-                                    continuation = "SHUFFLE0_${fromListIntToString(listPosition)}",
+                                    continuation = shuffleContinuation(listPosition),
                                 ),
                         )
                     }
@@ -1314,178 +1286,8 @@ internal class MediaServiceHandlerImpl(
         if (continuation != null) {
             if (playlistId.startsWith(LOCAL_PLAYLIST_ID)) {
                 coroutineScope.launch {
-                    _queueData.update {
-                        it.copy(
-                            queueState = QueueData.StateSource.STATE_INITIALIZING,
-                        )
-                    }
-                    val longId =
-                        try {
-                            playlistId.replace(LOCAL_PLAYLIST_ID, "").toLong()
-                        } catch (e: NumberFormatException) {
-                            return@launch
-                        }
-                    Logger.w("Check loadMore", longId.toString())
-                    if (continuation.startsWith("SHUFFLE")) {
-                        val regex = Regex("(?<=SHUFFLE)\\d+(?=_)")
-                        var offset = regex.find(continuation)?.value?.toInt() ?: return@launch
-                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
-                        val listPosition = fromStringToListInt(posString) ?: return@launch
-                        val theLastLoad = 50 * (offset + 1) >= listPosition.size
-                        localPlaylistRepository
-                            .getPlaylistPairSongByListPosition(
-                                longId,
-                                listPosition.subList(50 * offset, if (theLastLoad) listPosition.size else 50 * (offset + 1)),
-                            ).singleOrNull()
-                            ?.let { pair ->
-                                Logger.w("Check loadMore response", pair.size.toString())
-                                songRepository.getSongsByListVideoId(pair.map { it.songId }).lastOrNull()?.let { songs ->
-                                    if (songs.isNotEmpty()) {
-                                        delay(300)
-                                        loadMoreCatalog(songs.toArrayListTrack())
-                                        offset++
-                                        _queueData.update {
-                                            it.copy(
-                                                data =
-                                                    it.data.copy(
-                                                        continuation =
-                                                            if (!theLastLoad) {
-                                                                "SHUFFLE${offset}_$posString"
-                                                            } else {
-                                                                null
-                                                            },
-                                                    ),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                    } else if (
-                        continuation.startsWith(ASC) ||
-                        continuation.startsWith(DESC) ||
-                        continuation.startsWith(CUSTOM_ORDER) ||
-                        continuation.startsWith(TITLE)
-                    ) {
-                        val filter =
-                            if (continuation.startsWith(ASC)) {
-                                FilterState.OlderFirst
-                            } else if (continuation.startsWith(DESC)) {
-                                FilterState.NewerFirst
-                            } else if (continuation.startsWith(CUSTOM_ORDER)) {
-                                FilterState.CustomOrder
-                            } else {
-                                FilterState.Title
-                            }
-                        val converters = Converters()
-
-                        when (filter) {
-                            FilterState.NewerFirst, FilterState.OlderFirst -> {
-                                val localDateTime =
-                                    try {
-                                        val timestampString =
-                                            if (filter == FilterState.OlderFirst) {
-                                                continuation.removePrefix(ASC)
-                                            } else {
-                                                continuation.removePrefix(DESC)
-                                            }
-                                        val timestamp = timestampString.toLong()
-                                        converters.fromTimestamp(timestamp)
-                                            ?: return@launch
-                                    } catch (e: Exception) {
-                                        Logger.e(TAG, "loadMore: Failed to parse timestamp", e)
-                                        return@launch
-                                    }
-                                localPlaylistRepository
-                                    .getPlaylistPairSongByTime(
-                                        longId,
-                                        filter,
-                                        localDateTime,
-                                    ).lastOrNull()
-                                    ?.let { pair ->
-                                        Logger.w("Check loadMore response", pair.size.toString())
-                                        songRepository.getSongsByListVideoId(pair.map { it.songId }).single().let { songs ->
-                                            if (songs.isNotEmpty()) {
-                                                delay(300)
-                                                loadMoreCatalog(songs.toArrayListTrack())
-                                                _queueData.update {
-                                                    it.copy(
-                                                        data =
-                                                            it.data.copy(
-                                                                continuation =
-                                                                    if (filter ==
-                                                                        FilterState.OlderFirst
-                                                                    ) {
-                                                                        ASC +
-                                                                            pair.lastOrNull()?.inPlaylist?.let { inPlaylist ->
-                                                                                converters.dateToTimestamp(inPlaylist)
-                                                                            }
-                                                                    } else {
-                                                                        DESC +
-                                                                            pair.lastOrNull()?.inPlaylist?.let { inPlaylist ->
-                                                                                converters.dateToTimestamp(inPlaylist)
-                                                                            }
-                                                                    },
-                                                            ),
-                                                    )
-                                                }
-                                            } else {
-                                                _queueData.update {
-                                                    it.copy(
-                                                        queueState = QueueData.StateSource.STATE_INITIALIZED,
-                                                    )
-                                                }
-                                                reorderShuffledQueue(player.getCurrentMediaTimeLine())
-                                            }
-                                        }
-                                    }
-                            }
-
-                            FilterState.Title, FilterState.CustomOrder -> {
-                                val offset =
-                                    if (filter == FilterState.CustomOrder) {
-                                        continuation.removePrefix(CUSTOM_ORDER).toInt()
-                                    } else {
-                                        continuation.removePrefix(TITLE).toInt()
-                                    }
-                                localPlaylistRepository
-                                    .getPlaylistPairSongByOffset(
-                                        longId,
-                                        offset,
-                                        filter,
-                                    ).lastOrNull()
-                                    ?.let { pair ->
-                                        Logger.w("Check loadMore response", pair.size.toString())
-                                        songRepository.getSongsByListVideoId(pair.map { it.songId }).single().let { songs ->
-                                            if (songs.isNotEmpty()) {
-                                                delay(300)
-                                                loadMoreCatalog(songs.toArrayListTrack())
-                                                _queueData.update {
-                                                    it.copy(
-                                                        data =
-                                                            it.data.copy(
-                                                                continuation =
-                                                                    if (filter ==
-                                                                        FilterState.CustomOrder
-                                                                    ) {
-                                                                        CUSTOM_ORDER + (offset + 1)
-                                                                    } else {
-                                                                        TITLE + (offset + 1).toString()
-                                                                    },
-                                                            ),
-                                                    )
-                                                }
-                                            } else {
-                                                _queueData.update {
-                                                    it.copy(
-                                                        queueState = QueueData.StateSource.STATE_INITIALIZED,
-                                                    )
-                                                }
-                                                reorderShuffledQueue(player.getCurrentMediaTimeLine())
-                                            }
-                                        }
-                                    }
-                            }
-                        }
+                    _queueData.appendLocalPlaylistPage(playlistId, continuation, localPlaylistRepository, songRepository) {
+                        loadMoreCatalog(it)
                     }
                 }
             } else {
@@ -1515,13 +1317,11 @@ internal class MediaServiceHandlerImpl(
                             } else {
                                 _queueData.update {
                                     it.copy(
-                                        data =
-                                            it.data.copy(
-                                                continuation = null,
-                                            ),
+                                        queueState = QueueData.StateSource.STATE_INITIALIZED,
+                                        data = it.data.copy(continuation = null),
                                     )
                                 }
-                                if (runBlocking { dataStoreManager.endlessQueue.first() } == TRUE) {
+                                if (dataStoreManager.endlessQueue.first() == TRUE) {
                                     Logger.w(TAG, "loadMore: Endless Queue")
                                     val lastTrack =
                                         queueData.value.data.listTracks
@@ -1669,7 +1469,7 @@ internal class MediaServiceHandlerImpl(
         index: Int?,
     ) {
         updateCatalog(downloaded, index).let {
-            if (index != 0 && index != null) {
+            if (index != null && index in 1 until player.mediaItemCount) {
                 moveMediaItem(0, index)
             }
             updateNextPreviousTrackAvailability()
@@ -1679,6 +1479,13 @@ internal class MediaServiceHandlerImpl(
                 )
             }
             reorderShuffledQueue(player.getCurrentMediaTimeLine())
+            // The first transition can happen while the initial queue is still loading.
+            val queue = queueData.value
+            if (queue.isLocalPlaylist() && queue.data.continuation != null &&
+                index != null && index >= queue.data.listTracks.size - 2
+            ) {
+                loadMore()
+            }
         }
     }
 
@@ -1818,6 +1625,8 @@ internal class MediaServiceHandlerImpl(
         }
         val tempQueue: ArrayList<Track> = arrayListOf()
         tempQueue.addAll(queueData.value.data.listTracks)
+        // The player already contains the selected occurrence. Equal tracks at other positions must remain.
+        val current = index?.takeIf { it in tempQueue.indices }?.let { tempQueue.removeAt(it) }
         val chunkedList = tempQueue.chunked(100)
         // Reset queue
         _queueData.update {
@@ -1828,14 +1637,12 @@ internal class MediaServiceHandlerImpl(
                     ),
             )
         }
-        val current = if (index != null) tempQueue.getOrNull(index) else null
         chunkedList.forEach { list ->
             val catalogMetadata: ArrayList<Track> = arrayListOf()
             Logger.w("SimpleMediaServiceHandler", "Catalog size: ${tempQueue.size}")
             Logger.w("SimpleMediaServiceHandler", "Skip index: $index")
             for (i in list.indices) {
                 val track = list[i]
-                if (track == current) continue
                 var thumbUrl =
                     track.thumbnails?.lastOrNull()?.url
                         ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
@@ -2015,7 +1822,7 @@ internal class MediaServiceHandlerImpl(
         }
         if (current != null && index != null) {
             _queueData.update {
-                it.addToIndex(current, index)
+                it.addToIndex(current, index.coerceAtMost(it.data.listTracks.size))
             }
         }
         Logger.w("SimpleMediaServiceHandler", "current queue: ${player.mediaItemCount}")
